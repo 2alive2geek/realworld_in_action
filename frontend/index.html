@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Review Sentiment Dashboard</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: #f4f6fb; color: #1a1a2e; min-height: 100vh; }
+
+    header {
+      background: #16213e; color: #e2e8f0; padding: 1rem 2rem;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    header h1 { font-size: 1.3rem; }
+    #ws-status { font-size: 0.85rem; padding: 0.25rem 0.75rem; border-radius: 999px; background: #f87171; }
+    #ws-status.connected { background: #4ade80; color: #052e16; }
+
+    main { max-width: 860px; margin: 2rem auto; padding: 0 1rem; display: grid; gap: 1.5rem; }
+
+    .card {
+      background: #fff; border-radius: 12px; padding: 1.5rem;
+      box-shadow: 0 2px 8px rgba(0,0,0,.06);
+    }
+    .card h2 { font-size: 1.05rem; margin-bottom: 1rem; color: #374151; }
+
+    label { display: block; font-size: 0.875rem; font-weight: 600; margin-bottom: 0.4rem; color: #374151; }
+    input[type="text"], textarea {
+      width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #d1d5db; border-radius: 8px;
+      font-size: 0.95rem; outline: none; transition: border-color .2s;
+    }
+    input[type="text"]:focus, textarea:focus { border-color: #6366f1; }
+    textarea { resize: vertical; min-height: 90px; }
+
+    button {
+      margin-top: 0.9rem; padding: 0.6rem 1.4rem; background: #6366f1; color: #fff;
+      border: none; border-radius: 8px; font-size: 0.95rem; cursor: pointer; transition: background .2s;
+    }
+    button:hover { background: #4f46e5; }
+    button:disabled { background: #a5b4fc; cursor: not-allowed; }
+
+    #submit-result { margin-top: 0.9rem; font-size: 0.9rem; }
+    #submit-result .reviewId { font-family: monospace; background: #f1f5f9; padding: 0.2rem 0.5rem; border-radius: 4px; }
+
+    .review-item {
+      border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem 1.2rem;
+      margin-bottom: 0.75rem; transition: border-color .3s;
+    }
+    .review-item.processed { border-color: #4ade80; }
+    .review-item .id { font-family: monospace; font-size: 0.8rem; color: #6b7280; }
+    .review-item .status-badge {
+      display: inline-block; font-size: 0.78rem; padding: 0.2rem 0.6rem; border-radius: 999px;
+      font-weight: 700; margin-left: 0.5rem;
+    }
+    .badge-pending { background: #fef3c7; color: #92400e; }
+    .badge-processed { background: #dcfce7; color: #14532d; }
+    .sentiment { margin-top: 0.5rem; font-size: 0.9rem; }
+    .positive { color: #16a34a; } .negative { color: #dc2626; } .neutral { color: #d97706; }
+
+    #events { max-height: 220px; overflow-y: auto; font-size: 0.82rem; font-family: monospace; background: #f8fafc;
+      border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.75rem; }
+    .event-line { margin-bottom: 0.3rem; color: #374151; }
+    .event-line.error { color: #dc2626; }
+
+    .lookup-row { display: flex; gap: 0.6rem; }
+    .lookup-row input { flex: 1; }
+    .lookup-row button { margin-top: 0; }
+    #lookup-results { margin-top: 1rem; }
+    #lookup-results .review-item { margin-bottom: 0.6rem; }
+    #lookup-results .review-body { font-size: 0.88rem; color: #374151; margin-top: 0.4rem; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Review Sentiment Dashboard</h1>
+  <span id="ws-status">WS: disconnected</span>
+</header>
+
+<main>
+  <!-- Submit Form -->
+  <div class="card">
+    <h2>Submit a Review</h2>
+    <div style="margin-bottom:0.9rem;">
+      <label for="articleSlug">Article Slug</label>
+      <input type="text" id="articleSlug" placeholder="e.g. welcome-to-realworld" />
+    </div>
+    <div>
+      <label for="reviewBody">Review</label>
+      <textarea id="reviewBody" placeholder="Write your review here..."></textarea>
+    </div>
+    <button id="submitBtn">Submit Review</button>
+    <div id="submit-result"></div>
+  </div>
+
+  <!-- Lookup reviews by slug -->
+  <div class="card">
+    <h2>Lookup Reviews by Article Slug</h2>
+    <div class="lookup-row">
+      <input type="text" id="lookupSlug" placeholder="e.g. load-test-article" />
+      <button id="lookupBtn">Search</button>
+    </div>
+    <div id="lookup-results"></div>
+  </div>
+
+  <!-- Live notifications log -->
+  <div class="card">
+    <h2>Live Notifications</h2>
+    <div id="events"><span class="event-line">Waiting for events…</span></div>
+  </div>
+</main>
+
+<script>
+  // ── Configuration ─────────────────────────────────────────────────────────
+  const API_BASE   = 'https://service-a-1033419717616.europe-west1.run.app';
+  const WS_BASE    = 'wss://notification-service-1033419717616.europe-west1.run.app/ws';
+  // ─────────────────────────────────────────────────────────────────────────
+
+  // Generate a stable sessionId for this browser tab
+  let sessionId = sessionStorage.getItem('sessionId');
+  if (!sessionId) {
+    sessionId = crypto.randomUUID();
+    sessionStorage.setItem('sessionId', sessionId);
+  }
+
+  // ── UI helpers ────────────────────────────────────────────────────────────
+  const wsStatusEl    = document.getElementById('ws-status');
+  const eventsEl      = document.getElementById('events');
+  const reviewsListEl = document.getElementById('reviews-list');
+  const submitResultEl= document.getElementById('submit-result');
+
+  function logEvent(text, isError = false) {
+    const line = document.createElement('div');
+    line.className = 'event-line' + (isError ? ' error' : '');
+    line.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+    if (eventsEl.firstChild?.textContent === 'Waiting for events…') eventsEl.innerHTML = '';
+    eventsEl.prepend(line);
+  }
+
+  // ── Reviews in memory ─────────────────────────────────────────────────────
+  const reviews = new Map(); // reviewId → { reviewId, articleSlug, status, sentimentScore, sentimentLabel, processedAt }
+
+  function renderReviews() {
+    if (reviews.size === 0) {
+      reviewsListEl.innerHTML = '<p style="color:#9ca3af;font-size:.9rem;">No reviews submitted yet.</p>';
+      return;
+    }
+    reviewsListEl.innerHTML = '';
+    for (const [id, r] of [...reviews.entries()].reverse()) {
+      const item = document.createElement('div');
+      item.className = 'review-item' + (r.status === 'processed' ? ' processed' : '');
+      const badgeClass = r.status === 'processed' ? 'badge-processed' : 'badge-pending';
+      let sentimentHtml = '';
+      if (r.status === 'processed') {
+        const cls = r.sentimentLabel === 'positive' ? 'positive' : r.sentimentLabel === 'negative' ? 'negative' : 'neutral';
+        sentimentHtml = `<div class="sentiment ${cls}">Sentiment: <strong>${r.sentimentLabel}</strong> (score: ${r.sentimentScore})</div>`;
+      }
+      item.innerHTML = `
+        <div>
+          <span class="id">${id}</span>
+          <span class="status-badge ${badgeClass}">${r.status}</span>
+        </div>
+        <div style="margin-top:.4rem;font-size:.9rem;color:#374151;">Article: <em>${r.articleSlug}</em></div>
+        ${sentimentHtml}
+      `;
+      reviewsListEl.appendChild(item);
+    }
+  }
+
+  // ── WebSocket ─────────────────────────────────────────────────────────────
+  let ws;
+  let reconnectDelay = 1000;
+
+  function connectWS() {
+    ws = new WebSocket(`${WS_BASE}?sessionId=${encodeURIComponent(sessionId)}`);
+
+    ws.onopen = () => {
+      wsStatusEl.textContent = 'WS: connected';
+      wsStatusEl.classList.add('connected');
+      reconnectDelay = 1000;
+      logEvent('WebSocket connected');
+    };
+
+    ws.onmessage = (event) => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+
+      if (msg.type === 'review-processed') {
+        logEvent(`review-processed: ${msg.reviewId} → ${msg.sentimentLabel} (${msg.sentimentScore})`);
+
+        // Update the submit-form review list if this review is tracked there
+        const existing = reviews.get(msg.reviewId) || {};
+        reviews.set(msg.reviewId, {
+          ...existing,
+          reviewId: msg.reviewId,
+          articleSlug: msg.articleSlug ?? existing.articleSlug,
+          status: 'processed',
+          sentimentScore: msg.sentimentScore,
+          sentimentLabel: msg.sentimentLabel,
+          processedAt: msg.processedAt,
+        });
+        renderReviews();
+
+        // Refresh the lookup panel if it is currently active (has a slug entered)
+        const currentSlug = document.getElementById('lookupSlug').value.trim();
+        if (currentSlug) lookupReviews();
+      }
+    };
+
+    ws.onerror = () => logEvent('WebSocket error', true);
+
+    ws.onclose = () => {
+      wsStatusEl.textContent = 'WS: disconnected';
+      wsStatusEl.classList.remove('connected');
+      logEvent(`WebSocket closed — reconnecting in ${reconnectDelay / 1000}s`);
+      setTimeout(connectWS, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+    };
+  }
+
+  connectWS();
+
+  // ── Lookup reviews by article slug ────────────────────────────────────────
+  async function lookupReviews() {
+    const slug = document.getElementById('lookupSlug').value.trim();
+    const container = document.getElementById('lookup-results');
+    if (!slug) return;
+
+    container.innerHTML = '<p style="color:#9ca3af;font-size:.9rem;">Loading…</p>';
+
+    try {
+      const res = await fetch(`${API_BASE}/api/reviews?articleSlug=${encodeURIComponent(slug)}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.errors?.article?.[0] ?? `HTTP ${res.status}`);
+      }
+      const { reviews: list } = await res.json();
+
+      if (!list || list.length === 0) {
+        container.innerHTML = '<p style="color:#9ca3af;font-size:.9rem;">No reviews found for this article.</p>';
+        return;
+      }
+
+      container.innerHTML = '';
+      for (const r of list) {
+        const isProcessed = r.status === 'processed';
+        const badgeClass = isProcessed ? 'badge-processed' : 'badge-pending';
+        const cls = r.sentimentLabel === 'positive' ? 'positive'
+                  : r.sentimentLabel === 'negative' ? 'negative' : 'neutral';
+        const sentimentHtml = isProcessed
+          ? `<div class="sentiment ${cls}">Sentiment: <strong>${r.sentimentLabel}</strong> (score: ${r.sentimentScore})</div>`
+          : '';
+        const item = document.createElement('div');
+        item.className = 'review-item' + (isProcessed ? ' processed' : '');
+        item.innerHTML = `
+          <div>
+            <span class="id">${r.reviewId}</span>
+            <span class="status-badge ${badgeClass}">${r.status}</span>
+          </div>
+          <div class="review-body">${r.body}</div>
+          ${sentimentHtml}
+          <div style="font-size:.78rem;color:#9ca3af;margin-top:.3rem;">${new Date(r.createdAt).toLocaleString()}</div>
+        `;
+        container.appendChild(item);
+      }
+    } catch (err) {
+      container.innerHTML = `<span style="color:#dc2626;">Error: ${err.message}</span>`;
+    }
+  }
+
+  document.getElementById('lookupBtn').addEventListener('click', lookupReviews);
+  document.getElementById('lookupSlug').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') lookupReviews();
+  });
+
+  // ── Submit review ─────────────────────────────────────────────────────────
+  document.getElementById('submitBtn').addEventListener('click', async () => {
+    const articleSlug = document.getElementById('articleSlug').value.trim();
+    const body        = document.getElementById('reviewBody').value.trim();
+
+    if (!articleSlug || !body) {
+      submitResultEl.innerHTML = '<span style="color:#dc2626;">Please fill in both fields.</span>';
+      return;
+    }
+
+    const btn = document.getElementById('submitBtn');
+    btn.disabled = true;
+    submitResultEl.textContent = 'Submitting…';
+
+    try {
+      const res = await fetch(`${API_BASE}/api/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ review: { body, articleSlug } }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(JSON.stringify(err));
+      }
+
+      const { reviewId } = await res.json();
+
+      reviews.set(reviewId, { reviewId, articleSlug, status: 'pending' });
+      renderReviews();
+      logEvent(`Review submitted — id: ${reviewId}`);
+
+      submitResultEl.innerHTML = `Submitted! Review ID: <span class="reviewId">${reviewId}</span> — waiting for sentiment analysis…`;
+      document.getElementById('reviewBody').value = '';
+    } catch (err) {
+      submitResultEl.innerHTML = `<span style="color:#dc2626;">Error: ${err.message}</span>`;
+      logEvent(`Submit error: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

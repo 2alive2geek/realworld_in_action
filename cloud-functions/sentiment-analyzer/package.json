@@ -1,0 +1,22 @@
+{
+  "name": "sentiment-analyzer",
+  "version": "1.0.0",
+  "description": "Cloud Function: triggered by review-submitted Pub/Sub topic, performs sentiment analysis and writes results to Firestore.",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "node index.js",
+    "build": "tsc",
+    "gcp-build": "npm run build",
+    "lint": "eslint ."
+  },
+  "engines": { "node": "20" },
+  "dependencies": {
+    "@google-cloud/firestore": "^7.0.0",
+    "@google-cloud/pubsub": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}
