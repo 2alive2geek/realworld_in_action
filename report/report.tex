@@ -73,7 +73,6 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\small Distributed Review Processing System}
-\lhead{\small PCD -- Project 2}
 \rfoot{\thepage}
 
 % --- Spacing ---
@@ -91,15 +90,11 @@
 % ---- Title page ----
 \begin{titlepage}
   \centering
-  \vspace*{2cm}
-  {\Large \textbf{Universitatea Politehnica Bucure\c{s}ti} \par}
-  \vspace{0.3cm}
-  {\large Facultatea de Automatic\u{a} \c{s}i Calculatoare \par}
-  \vspace{1.5cm}
+  \vspace*{1cm}
   \rule{\linewidth}{0.5pt}\\[0.4cm]
   {\LARGE \textbf{Distributed Review Processing and Classification System} \par}
   \vspace{0.2cm}
-  {\large Scientific Report -- PCD Project 2 \par}
+  {\large Scientific Report \par}
   \rule{\linewidth}{0.5pt}\\[1.5cm]
   \vspace{1cm}
   {\large April 2026 \par}
@@ -135,10 +130,9 @@
 Modern distributed systems increasingly rely on \emph{event-driven architectures} and
 \emph{serverless computing} to decouple producers from consumers, absorb burst traffic,
 and minimize operational overhead~\cite{richardson2018microservices}.
-A canonical use-case is the review or comment pipeline found in virtually every
-consumer-facing platform: a user submits a review, the platform must validate it,
-run abuse detection or sentiment analysis, persist the result, and notify the client ---
-all without blocking the HTTP response thread.
+A straight forward use-case is the review or comment pipeline found in virtually every
+consumer platform: a user submits a review, the platform must validate it,
+run abuse detection or sentiment analysis, persist the result, and notify the client, all without blocking the HTTP response thread.
 
 This project implements exactly that pipeline on GCP using three independently-deployed
 services, three native cloud managed services (Cloud SQL, Firestore, Pub/Sub), and one
@@ -156,14 +150,7 @@ The project extends it with:
         status updates to connected clients.
 \end{itemize}
 
-The remainder of this report is structured as follows.
-Section~\ref{sec:arch} describes the system architecture and component responsibilities.
-Section~\ref{sec:comm} analyzes the communication patterns.
-Section~\ref{sec:consistency} discusses the consistency model and CAP trade-offs.
-Section~\ref{sec:perf} presents load-testing results and scalability analysis.
-Section~\ref{sec:resilience} evaluates fault-tolerance behavior.
-Section~\ref{sec:comparison} compares the design with a real-world system.
-Section~\ref{sec:conclusions} concludes and discloses AI tool usage.
+The next two chapters aim to describe the system architecture and how each component serves its responsibility within the system. The remaining chapters focus on the analysis of the proposed system.
 
 % ============================================================
 \section{System Architecture}
@@ -232,7 +219,7 @@ services, as shown in Figure~\ref{fig:arch}.
 % cfunc->pubsub2: explicit curve going left first, bypasses firestore (directly below cfunc)
 \draw[arrow]    (cfunc)    to[out=220,in=0] node[above,font=\tiny]{publish} (pubsub2);
 % pubsub2->notif: route below the bottom row via explicit waypoint, clears postgres entirely
-\draw[arrow]    (pubsub2.south) -- ++(0,-0.9) -| (notif.south)
+\draw[arrow]    (pubsub2.south) -- ++(0,-1.5) -| (notif.south)
   node[pos=0.25, below, font=\tiny]{pull sub};
 \draw[arrow]    (notif)    -- node[left,font=\tiny]{WebSocket push} (browser);
 
@@ -240,7 +227,7 @@ services, as shown in Figure~\ref{fig:arch}.
 }% end resizebox
 \caption{High-level component architecture. Blue nodes are Cloud Run services;
 green nodes are GCP managed services; gray node is the browser client.
-Solid arrows indicate the happy-path data flow; the dashed arrow shows
+Solid arrows indicate the data flow; the dashed arrow shows
 optional status polling.}
 \label{fig:arch}
 \end{figure}
@@ -302,13 +289,13 @@ attribute and pushes the sentiment result over the matching WebSocket connection
 \subsection{Data Stores}
 
 \begin{itemize}[noitemsep]
-  \item \textbf{Cloud SQL (PostgreSQL, ENTERPRISE edition, \texttt{db-f1-micro})} ---
+  \item \textbf{Cloud SQL (PostgreSQL, ENTERPRISE edition, \texttt{db-f1-micro})} -
         authoritative record of reviews, articles, users, and comments.
         Connected via Unix socket (Cloud SQL Auth Proxy built into Cloud Run).
-  \item \textbf{Firestore (Native mode, \texttt{europe-west1})} ---
+  \item \textbf{Firestore (Native mode, \texttt{europe-west1})} -
         low-latency status cache for the review processing pipeline.
         Provides the consistency window measured in Section~\ref{sec:consistency}.
-  \item \textbf{Pub/Sub} --- durable, at-least-once message bus.
+  \item \textbf{Pub/Sub} - durable, at-least-once message bus.
         Topics: \texttt{review-submitted}, \texttt{review-processed}.
         Subscriptions: \texttt{review-submitted-processor} (push, to Cloud Function),
         \texttt{review-processed-notifications-sub} (pull, to Notification Service).
@@ -365,8 +352,8 @@ Notification Service $\to$ Browser & WebSocket & Real-time push &
 
 The choice of \emph{asynchronous} processing via Pub/Sub for the review pipeline is
 the central architectural decision.
-The alternative --- a synchronous call chain (Service A $\to$ Cloud Function $\to$
-Service A response) --- would couple latency to analysis time, introduce cascading
+The alternative, a synchronous call chain (Service A $\to$ Cloud Function $\to$
+Service A response), would couple latency to analysis time, introduce cascading
 failures if the function is slow or unavailable, and prevent Service A from scaling
 independently.
 The trade-off is increased architectural complexity and the need for a status-polling
@@ -389,7 +376,7 @@ After a review is submitted:
   \item Cloud Function updates Firestore to \texttt{status = 'processed'}.
 \end{enumerate}
 
-There is a consistency window between steps 2 and 4 during which a
+There is a consistency window between steps 2 and 4 during which a 
 \texttt{GET /api/reviews/:id/status} call would return \texttt{pending}.
 In practice, under normal load, this window is the Pub/Sub end-to-end latency plus
 Cloud Function execution time --- typically 300--800\,ms for a warm instance.
@@ -399,14 +386,14 @@ Cloud Function execution time --- typically 300--800\,ms for a warm instance.
 Under the CAP theorem the system makes the following trade-offs:
 
 \begin{description}[noitemsep]
-  \item[\textbf{Pub/Sub + Firestore} --- AP (Available, Partition-tolerant)]
+  \item[\textbf{Pub/Sub + Firestore} - AP (Available, Partition-tolerant)]
     Both services continue to accept writes during network partitions; they sacrifice
     strong consistency in favor of availability.
     Firestore uses a multi-version concurrency control model; a read following a
     write on a different replica may temporarily return the old value, but converges
     within milliseconds in the same region.
 
-  \item[\textbf{Cloud SQL (PostgreSQL)} --- CP (Consistent, Partition-tolerant)]
+  \item[\textbf{Cloud SQL (PostgreSQL)} - CP (Consistent, Partition-tolerant)]
     The \texttt{db-f1-micro} Cloud SQL instance is a single primary with synchronous
     replication; it prioritizes consistency and durability over availability.
     During a failover event, Service A would return \texttt{503} until the standby
@@ -449,8 +436,8 @@ Cool-down & 30\,s  & 40 $\to$ 0\,iters/s \\
 \end{tabular}
 \end{center}
 
-Each k6 iteration performs: (1) \texttt{POST /api/reviews} (202), (2) poll the
-status endpoint until \texttt{processed} (max 20\,s, 1\,s sleep between polls).
+Each k6 iteration performs: (1) \texttt{POST /api/reviews} (202), (2) poll the status endpoint until \texttt{processed} (max 20\,s, 1\,s sleep between polls).
+
 
 \subsection{Latency Results}
 
@@ -590,12 +577,12 @@ Setting \texttt{--min-instances=1} would eliminate this at a marginal cost incre
 
 \paragraph{Observed behavior (original architecture).}
 The original deployment used \texttt{--trigger-topic=review-submitted}, which causes
-GCP to create and manage an ephemeral push subscription tied to the function instance.
+GCP to create and manage a temporary push subscription tied to the function instance.
 When the function is \emph{deleted}, GCP deletes the subscription along with it.
 Any messages in-flight at deletion time are permanently lost.
 Upon redeployment, a fresh subscription is created and only receives messages from
-that point forward --- reviews submitted during the outage window remain perpetually
-\texttt{pending}.
+that point forward - reviews submitted during the outage window remain 
+\texttt{pending} forever.
 
 \paragraph{Fix applied.}
 The function was changed to an \textbf{HTTP trigger}, and a \textbf{persistent}
@@ -618,17 +605,6 @@ With this fix, messages accumulate in the subscription (retained for up to 7\,da
 while the function is down.
 On recovery, the subscription immediately resumes delivery of all buffered messages,
 ensuring previously submitted reviews are processed.
-
-\paragraph{Manual recovery for already-stuck reviews.}
-Reviews submitted before the fix can be recovered by republishing their Pub/Sub
-message manually:
-
-\begin{lstlisting}[language=bash]
-gcloud pubsub topics publish review-submitted \
-  --message='{"reviewId":"<UUID>","body":"<text>",
-    "articleSlug":"load-test-article","authorId":null,
-    "submittedAt":"2026-04-26T00:00:00Z"}'
-\end{lstlisting}
 
 \subsubsection{Notification Service Outage}
 
@@ -662,7 +638,7 @@ retention window.
 
 \subsection{Amazon Product Review Pipeline}
 
-Amazon's product review system is the closest public analogue to the architecture
+Amazon's product review system is the closest to the architecture
 presented here.
 Based on published engineering blog posts and patent filings, Amazon's pipeline
 follows a similar event-driven pattern:
@@ -672,11 +648,10 @@ follows a similar event-driven pattern:
         durable message bus between the frontend service and the backend analyzers.
   \item \textbf{AWS Lambda} (FaaS) runs abuse detection, spam filtering, and
         sentiment analysis --- analogous to the \texttt{sentimentAnalyzer} Cloud Function.
-  \item \textbf{DynamoDB} stores the review processing state --- analogous to Firestore
-        in our system.
+  \item \textbf{DynamoDB} stores the review processing state - fulfills the same role as Firestore.
   \item \textbf{SNS (Simple Notification Service)} distributes processed results to
-        downstream consumers (recommendation engine, email digest) ---
-        analogous to the \texttt{review-processed} Pub/Sub topic.
+        downstream consumers (recommendation engine, email digest) -
+        similar to the \texttt{review-processed} Pub/Sub topic.
 \end{itemize}
 
 \begin{table}[htbp]
@@ -716,7 +691,7 @@ Sentiment & Keyword rules (simple, zero cost) &
 The primary difference is \emph{scale}: Amazon processes hundreds of millions of reviews
 per year, necessitating batch Lambda invocations, DynamoDB Streams for change propagation,
 and SQS FIFO queues for ordering guarantees.
-Our system uses simpler single-message processing, which is appropriate for the
+The presented system uses simpler single-message processing, which is appropriate for the
 student-project load but would require batching and sharding to reach production scale.
 
 A second difference is the \emph{notification channel}.
@@ -726,8 +701,8 @@ WebSocket is appropriate for interactive dashboards requiring sub-second feedbac
 but does not scale to millions of concurrent connections without a dedicated
 connection-management layer (e.g., AWS API Gateway WebSocket).
 
-Despite these differences, the core pattern --- receive synchronously, enqueue asynchronously,
-process via FaaS, persist results, notify via push --- is identical, demonstrating that
+Despite these differences, the core pattern - receive synchronously, enqueue asynchronously,
+process via FaaS, persist results, notify via push - is identical, demonstrating that
 the architectural principles studied in this course reflect real-world engineering practice.
 
 % ============================================================
@@ -747,9 +722,9 @@ $p_{95}$ submission latency of 99\,ms and $p_{95}$ status-query latency of 77\,m
 with 0\,\% HTTP failure rate and 100\,\% review processed rate across 2\,326
 concurrent iterations up to 40\,iters/s.
 
-The resilience analysis uncovered a significant architectural vulnerability ---
+The resilience analysis uncovered a significant architectural vulnerability -
 ephemeral Pub/Sub subscriptions tied to the FaaS lifecycle cause message loss on
-redeployment --- and a fix was designed and applied (persistent HTTP-triggered
+redeployment - and a fix was designed and applied (persistent HTTP-triggered
 subscription decoupled from the function).
 
 Comparison with Amazon's review pipeline confirms that the patterns adopted here
@@ -762,14 +737,11 @@ During the development of this project and the preparation of this report, the
 following AI tools were used:
 
 \begin{itemize}[noitemsep]
-  \item \textbf{GitHub Copilot (Claude Sonnet 4.5)} --- used extensively for
-        code generation (Prisma schema extensions, Pub/Sub client wrappers,
-        Cloud Function TypeScript, Dockerfile multi-stage build, k6 load test script)
-        and for debugging deployment errors (Prisma binary targets on Alpine Linux,
-        Cloud SQL URL format, Cloud Function trigger configuration).
-  \item \textbf{GitHub Copilot Chat} --- used for architectural decision support
-        (sync vs.\ async trade-offs, CAP analysis, persistent subscription fix),
-        and for generating the structure and first draft of sections of this report.
+  \item \textbf{GitHub Copilot} - used for
+        understanding the code base, code generation (Prisma schema extensions, Dockerfile multi-stage build, k6 load test script)
+        and for debugging deployment errors (Prisma binary targets on Alpine Linux, Cloud SQL URL format, Cloud Function trigger configuration).
+  \item \textbf{GitHub Copilot Chat} - used for architectural decision support
+        (sync vs.\ async trade-offs, CAP analysis, persistent subscription fix).
 \end{itemize}
 
 All generated code was reviewed, validated by running the system in production
