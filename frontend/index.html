@@ -91,6 +91,7 @@
     </div>
     <button id="submitBtn">Submit Review</button>
     <div id="submit-result"></div>
+    <div id="reviews-list" style="margin-top:1rem;"></div>
   </div>
 
   <!-- Lookup reviews by slug -->
@@ -111,10 +112,9 @@
 </main>
 
 <script>
-  // ── Configuration ─────────────────────────────────────────────────────────
+  // Configuration 
   const API_BASE   = 'https://service-a-1033419717616.europe-west1.run.app';
   const WS_BASE    = 'wss://notification-service-1033419717616.europe-west1.run.app/ws';
-  // ─────────────────────────────────────────────────────────────────────────
 
   // Generate a stable sessionId for this browser tab
   let sessionId = sessionStorage.getItem('sessionId');
@@ -123,7 +123,7 @@
     sessionStorage.setItem('sessionId', sessionId);
   }
 
-  // ── UI helpers ────────────────────────────────────────────────────────────
+  // UI helpers
   const wsStatusEl    = document.getElementById('ws-status');
   const eventsEl      = document.getElementById('events');
   const reviewsListEl = document.getElementById('reviews-list');
@@ -137,7 +137,7 @@
     eventsEl.prepend(line);
   }
 
-  // ── Reviews in memory ─────────────────────────────────────────────────────
+  // Reviews in memory 
   const reviews = new Map(); // reviewId → { reviewId, articleSlug, status, sentimentScore, sentimentLabel, processedAt }
 
   function renderReviews() {
@@ -167,7 +167,7 @@
     }
   }
 
-  // ── WebSocket ─────────────────────────────────────────────────────────────
+  // WebSocket 
   let ws;
   let reconnectDelay = 1000;
 
@@ -220,7 +220,7 @@
 
   connectWS();
 
-  // ── Lookup reviews by article slug ────────────────────────────────────────
+  // Lookup reviews by article slug 
   async function lookupReviews() {
     const slug = document.getElementById('lookupSlug').value.trim();
     const container = document.getElementById('lookup-results');
@@ -232,7 +232,7 @@
       const res = await fetch(`${API_BASE}/api/reviews?articleSlug=${encodeURIComponent(slug)}`);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err?.errors?.article?.[0] ?? `HTTP ${res.status}`);
+        throw new Error(`HTTP ${res.status}`);
       }
       const { reviews: list } = await res.json();
 
@@ -273,7 +273,7 @@
     if (e.key === 'Enter') lookupReviews();
   });
 
-  // ── Submit review ─────────────────────────────────────────────────────────
+  //  Submit review 
   document.getElementById('submitBtn').addEventListener('click', async () => {
     const articleSlug = document.getElementById('articleSlug').value.trim();
     const body        = document.getElementById('reviewBody').value.trim();
